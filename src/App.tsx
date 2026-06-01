@@ -22,7 +22,8 @@ import {
   Zap,
   Palette,
   Volume2,
-  Video
+  Video,
+  Camera
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -938,6 +939,132 @@ function MagicOceanApp() {
     };
   });
 
+  const [pcBackgrounds, setPcBackgrounds] = useState<Background[]>([]);
+  const isCalibLoadedRef = useRef(false);
+
+  // --- Capture / Save Screenshot Physically (Requirement 6) ---
+  const captureScreenshot = async () => {
+    if (!canvasRef.current) {
+       showToast("Không tìm thấy màn hình đại dương để chụp!", "error");
+       return;
+    }
+    try {
+      showToast("Đang ghi lại khoảnh khắc đại dương...", "info");
+      const dataUrl = canvasRef.current.toDataURL('image/png');
+      const filename = `ocean-snapshot-${Date.now()}.png`;
+
+      const res = await fetch('/api/screenshots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: dataUrl, filename })
+      });
+      const result = await res.json();
+      if (result.success) {
+        showToast(`Ảnh chụp màn hình thành công! Đã lưu tại save/screenshots/${filename}`, "success");
+        new Audio(PRESET_SOUNDS['Chime'] || '').play().catch(() => {});
+      } else {
+        throw new Error(result.error);
+      }
+    } catch {
+      showToast("Lỗi lưu ảnh chụp màn hình cục bộ.", "error");
+    }
+  };
+
+  // --- Dynamic Loader for PC Files: Backgrounds, Sounds & Videos (Requirement 3) ---
+  useEffect(() => {
+    const loadPcAssets = async () => {
+      try {
+        const bgRes = await fetch('/api/assets/backgrounds');
+        if (bgRes.ok) {
+          const bgList = await bgRes.json() as string[];
+          const vidRes = await fetch('/api/assets/videos');
+          const vidList = vidRes.ok ? (await vidRes.json() as string[]) : [];
+          
+          const bgAssets: Background[] = [
+            ...bgList.map((url, i) => ({ id: 1000 + i, type: 'image' as const, url })),
+            ...vidList.map((url, i) => ({ id: 2000 + i, type: 'video' as const, url }))
+          ];
+          if (bgAssets.length > 0) {
+            setPcBackgrounds(bgAssets);
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to load local PC backgrounds & videos:", err);
+      }
+
+      try {
+        const sfxRes = await fetch('/api/assets/sounds');
+        if (sfxRes.ok) {
+          const list = await sfxRes.json() as string[];
+          if (list && list.length > 0) {
+            list.forEach(url => {
+              const filename = url.split('/').pop() || "";
+              const rawName = filename.replace(/\.[^/.]+$/, "");
+              const cleanName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
+              PRESET_SOUNDS[cleanName] = url;
+            });
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to load local PC sounds:", err);
+      }
+    };
+    loadPcAssets();
+  }, []);
+
+  // --- Load Camera Calibration from camera/calibration.json (Requirement 7) ---
+  useEffect(() => {
+    const loadCalibrationAndSettings = async () => {
+      try {
+        const res = await fetch('/api/camera/calibration');
+        if (res.ok) {
+          const data = await res.json();
+          if (data) {
+            if (typeof data.top === 'number') setCameraMargins({ top: data.top, bottom: data.bottom, left: data.left, right: data.right });
+            if (typeof data.threshold === 'number') setCameraThreshold(data.threshold);
+            if (typeof data.gridThreshold === 'number') setCameraGridThreshold(data.gridThreshold);
+            if (typeof data.mirror === 'boolean') setCameraMirror(data.mirror);
+            if (data.displayMode) setCameraDisplayMode(data.displayMode);
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to load camera/calibration.json:", err);
+      } finally {
+        isCalibLoadedRef.current = true;
+      }
+    };
+    loadCalibrationAndSettings();
+  }, []);
+
+  // --- Auto-Save Calibration to camera/calibration.json whenever margins or settings change ---
+  useEffect(() => {
+    const saveCalibration = async () => {
+      try {
+        await fetch('/api/camera/calibration', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            top: cameraMargins.top,
+            bottom: cameraMargins.bottom,
+            left: cameraMargins.left,
+            right: cameraMargins.right,
+            threshold: cameraThreshold,
+            gridThreshold: cameraGridThreshold,
+            mirror: cameraMirror,
+            displayMode: cameraDisplayMode
+          })
+        });
+      } catch (err) {
+        console.error("Failed to save camera calibration:", err);
+      }
+    };
+
+    if (isCalibLoadedRef.current) {
+      saveCalibration();
+    }
+  }, [cameraMargins, cameraThreshold, cameraGridThreshold, cameraMirror, cameraDisplayMode]);
+
+
   const [bossImageObj, setBossImageObj] = useState<HTMLImageElement | null>(null);
   const [bossAlertActive, setBossAlertActive] = useState(false);
   const [nextBossTimer, setNextBossTimer] = useState(600); // 10 minutes (600s)
@@ -1258,6 +1385,72 @@ function MagicOceanApp() {
   const treasures = useLiveQuery(() => db.treasures.where('roomId').equals(roomId).toArray(), [roomId]) || [];
   const sounds = useLiveQuery(() => db.sounds.toArray()) || [];
 
+  // --- Hydrate DB from PC Progress file save/players/progress_{roomId}.json on start (Requirement 5) ---
+  useEffect(() => {
+    const bootstrapFromPCFile = async () => {
+      try {
+        const res = await fetch(`/api/save/players/${roomId}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.animals) {
+            const count = await db.animals.where('roomId').equals(roomId).count();
+            if (count === 0) {
+              console.log("Hydrating IndexedDB state from save/players physical file for room:", roomId);
+              for (const anim of data.animals) {
+                const { id, ...cleanAnim } = anim;
+                await db.animals.add(cleanAnim);
+              }
+              if (data.treasures) {
+                for (const tr of data.treasures) {
+                  const { id, ...cleanTr } = tr;
+                  await db.treasures.add(cleanTr);
+                }
+              }
+              if (data.backgrounds) {
+                for (const bg of data.backgrounds) {
+                  const { id, ...cleanBg } = bg;
+                  const exists = await db.backgrounds.where('url').equals(cleanBg.url).first();
+                  if (!exists) {
+                    await db.backgrounds.add(cleanBg);
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to bootstrap from player progress file:", err);
+      }
+    };
+    bootstrapFromPCFile();
+  }, [roomId]);
+
+  // --- Auto-Save Game Progress state to save/players/progress_{roomId}.json (Requirement 5) ---
+  useEffect(() => {
+    if (!animalsFromDb || !treasures) return;
+    
+    // Check if we are ready
+    const saveProgress = async () => {
+      try {
+        await fetch(`/api/save/players/${roomId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            animals: animalsFromDb,
+            treasures: treasures,
+            backgrounds: customBackgrounds,
+            timestamp: Date.now()
+          })
+        });
+      } catch (err) {
+        console.error("Failed to save player progress to PC file:", err);
+      }
+    };
+
+    const timer = setTimeout(saveProgress, 3500);
+    return () => clearTimeout(timer);
+  }, [animalsFromDb, treasures, customBackgrounds, roomId]);
+
   const bgmRef = useRef<Howl | null>(null);
   const lastBgmUrlRef = useRef<string | null>(null);
 
@@ -1302,7 +1495,10 @@ function MagicOceanApp() {
     };
   }, [sounds, gameStarted]);
 
-  const allBackgrounds = useMemo(() => [...BACKGROUNDS, ...customBackgrounds], [customBackgrounds]);
+  const allBackgrounds = useMemo(() => {
+    const base = pcBackgrounds.length > 0 ? pcBackgrounds : BACKGROUNDS;
+    return [...base, ...customBackgrounds];
+  }, [pcBackgrounds, customBackgrounds]);
 
   // Sync DB animals to local state with extra properties
   useEffect(() => {
@@ -2871,6 +3067,15 @@ function MagicOceanApp() {
                     className="p-4 bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl text-white hover:bg-white/20 transition-all flex items-center gap-3"
                   >
                     <Maximize2 size={20} /><span className="text-sm font-bold uppercase tracking-widest">Rạp Chiếu Phim</span>
+                  </button>
+                  <button 
+                    onClick={() => {
+                      captureScreenshot();
+                      setShowMenu(false);
+                    }} 
+                    className="p-4 bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl text-white hover:bg-white/20 transition-all flex items-center gap-3"
+                  >
+                    <Camera size={20} /><span className="text-sm font-bold uppercase tracking-widest">Chụp Màn Hình</span>
                   </button>
                 </motion.div>
               )}

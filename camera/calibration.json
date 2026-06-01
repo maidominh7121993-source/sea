@@ -1,0 +1,10 @@
+{
+  "top": 5,
+  "bottom": 5,
+  "left": 5,
+  "right": 5,
+  "threshold": 30,
+  "gridThreshold": 3,
+  "mirror": true,
+  "displayMode": "feed"
+}

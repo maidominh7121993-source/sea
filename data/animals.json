@@ -1,0 +1,20 @@
+[
+  {
+    "id": "animal_1",
+    "name": "Cá hề (Nemo)",
+    "type": "Fish",
+    "animation": "swim"
+  },
+  {
+    "id": "animal_2",
+    "name": "Rùa biển",
+    "type": "Turtle",
+    "animation": "float"
+  },
+  {
+    "id": "animal_3",
+    "name": "Sứa lấp lánh",
+    "type": "Jellyfish",
+    "animation": "wiggle"
+  }
+]
