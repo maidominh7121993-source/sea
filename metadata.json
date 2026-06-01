@@ -1,0 +1,6 @@
+{
+  "name": "Interactive Coloring Game (Offline)",
+  "description": "Hệ thống game tô màu tương tác chạy offline trong mạng LAN nội bộ cho các khu vui chơi.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
